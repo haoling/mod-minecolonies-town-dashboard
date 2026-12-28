@@ -117,6 +117,7 @@ final class Snapshots {
             unloaded += chunk == Chunk.UNLOADED ? 1 : 0;
             frozen += chunk == Chunk.FROZEN ? 1 : 0;
         }
+        out.putInt("total", allBuildings().size());
         out.putInt("unloaded", unloaded);
         out.putInt("frozen", frozen);
     }
@@ -151,6 +152,19 @@ final class Snapshots {
         }
         for (IBuilding b : allBuildings()) {
             requests += Town.requestsOf(b).size();
+            int manual = 0;
+            for (IToken<?> token : Town.requestsOf(b).keySet()) {
+                manual += waitsForPlayer(token) ? 1 : 0;
+            }
+            if (manual > 0) {
+                CompoundTag t = new CompoundTag();
+                t.putString("view", "building");
+                t.putString("key", key(b));
+                t.putString("icon", "waiting");
+                text(t, "who", Town.nameOf(b));
+                text(t, "what", Component.translatable("mctowndash.problem.request", manual));
+                problems.add(t);
+            }
             Status status = Town.statusOf(b);
             if (status == Status.NO_WORKER || status == Status.STUCK) {
                 CompoundTag t = new CompoundTag();
@@ -441,7 +455,6 @@ final class Snapshots {
 
     private void addRequests(IBuilding b, ListTag into) {
         // プレイヤーが渡すしかない依頼と、まだ町の中で手配を試している依頼を分ける。
-        Set<IToken<?>> manual = new HashSet<>(colony.getRequestManager().getPlayerResolver().getAllAssignedRequests());
         Set<IToken<?>> retrying =
                 new HashSet<>(colony.getRequestManager().getRetryingRequestResolver().getAllAssignedRequests());
         Town.requestsOf(b)
@@ -453,7 +466,7 @@ final class Snapshots {
                             t.putString("key", key(b));
                             t.putString(
                                     "state",
-                                    manual.contains(token) ? "player" : retrying.contains(token) ? "retrying" : "working");
+                                    waitsForPlayer(token) ? "player" : retrying.contains(token) ? "retrying" : "working");
                             b.getCitizenForRequest(token).ifPresent(c -> t.putString("who", c.getName()));
                             List<ItemStack> show = request.getDisplayStacks();
                             if (!show.isEmpty()) {
@@ -461,6 +474,10 @@ final class Snapshots {
                             }
                             into.add(t);
                         });
+    }
+
+    private boolean waitsForPlayer(IToken<?> token) {
+        return colony.getRequestManager().getPlayerResolver().getAllAssignedRequests().contains(token);
     }
 
     private static int countOf(IRequest<?> request) {

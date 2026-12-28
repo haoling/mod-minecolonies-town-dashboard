@@ -21,6 +21,7 @@ import com.minecolonies.api.eventbus.events.colony.citizens.CitizenAddedModEvent
 import com.minecolonies.api.eventbus.events.colony.citizens.CitizenDiedModEvent;
 import com.minecolonies.api.eventbus.events.colony.citizens.CitizenJobChangedModEvent;
 import com.minecolonies.api.util.FoodUtils;
+import com.minecolonies.api.util.constant.CitizenConstants;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
@@ -223,16 +224,17 @@ public final class LogWatcher {
                 "食事のログ",
                 () -> {
                     ICitizenData data = citizen.getCitizenData();
-                    String gain = oneDigit(FoodUtils.getFoodValue(food, citizen));
+                    double full = data.getSaturation() + FoodUtils.getFoodValue(food, citizen);
                     String before = oneDigit(data.getSaturation());
+                    String after = oneDigit(Math.min(full, CitizenConstants.FULL_SATURATION));
                     Component name = food.getHoverName();
                     write(
                             data.getColony(),
                             data,
                             Kind.MEAL,
                             player == null
-                                    ? text("meal", name, before, gain)
-                                    : text("meal.given", name, before, gain, player.getDisplayName()));
+                                    ? text("meal", name, before, after)
+                                    : text("meal.given", name, before, after, player.getDisplayName()));
                 });
     }
 

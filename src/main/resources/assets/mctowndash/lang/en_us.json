@@ -73,8 +73,8 @@
   "mctowndash.log.kind.request": "Requests",
   "mctowndash.log.kind.work": "Work",
   "mctowndash.log.kind.life": "Life",
-  "mctowndash.log.meal": "Ate %s (saturation %s, +%s)",
-  "mctowndash.log.meal.given": "Was fed %1$s by %4$s (saturation %2$s, +%3$s)",
+  "mctowndash.log.meal": "Ate %s (saturation %s → %s)",
+  "mctowndash.log.meal.given": "Was fed %1$s by %4$s (saturation %2$s → %3$s)",
   "mctowndash.log.hungry": "Got hungry (saturation %s)",
   "mctowndash.log.trouble": "Problem: %s",
   "mctowndash.log.died": "Died (cause: %s)",
@@ -146,5 +146,7 @@
   "mctowndash.stage.spawn": "Finishing",
   "mctowndash.stage.remove": "Removing",
   "mctowndash.stage.remove_water": "Removing water",
-  "mctowndash.stage.weak_solid": "Weak blocks"
+  "mctowndash.stage.weak_solid": "Weak blocks",
+  "mctowndash.banner.all": "Every building is stopped by unloaded chunks",
+  "mctowndash.problem.request": "%s requests need a player to deliver them"
 }

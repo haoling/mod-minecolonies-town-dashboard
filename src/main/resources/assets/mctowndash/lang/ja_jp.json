@@ -73,8 +73,8 @@
   "mctowndash.log.kind.request": "依頼",
   "mctowndash.log.kind.work": "工事と仕事",
   "mctowndash.log.kind.life": "暮らし",
-  "mctowndash.log.meal": "%s を食べた（満腹度 %s から +%s）",
-  "mctowndash.log.meal.given": "%4$s から %1$s をもらって食べた（満腹度 %2$s から +%3$s）",
+  "mctowndash.log.meal": "%s を食べた（満腹度 %s → %s）",
+  "mctowndash.log.meal.given": "%4$s から %1$s をもらって食べた（満腹度 %2$s → %3$s）",
   "mctowndash.log.hungry": "おなかがすいた（満腹度 %s）",
   "mctowndash.log.trouble": "困っている: %s",
   "mctowndash.log.died": "亡くなった（原因: %s）",
@@ -146,5 +146,7 @@
   "mctowndash.stage.spawn": "仕上げ",
   "mctowndash.stage.remove": "解体",
   "mctowndash.stage.remove_water": "水抜き",
-  "mctowndash.stage.weak_solid": "仮の地面"
+  "mctowndash.stage.weak_solid": "仮の地面",
+  "mctowndash.banner.all": "すべての施設が、チャンクの都合で止まっています",
+  "mctowndash.problem.request": "あなたが渡すのを待っている依頼が %s 件あります"
 }

@@ -53,7 +53,8 @@ interface Icon {
             case "unbuilt" -> item(Items.SCAFFOLDING);
             case "queued" -> item(Items.CLOCK);
             case "building" -> item(Items.IRON_AXE);
-            case "life" -> colony("house_big");
+            case "idle" -> colony("leisure");
+            case "life" -> item(Items.CAKE);
             default -> colony("information");
         };
     }

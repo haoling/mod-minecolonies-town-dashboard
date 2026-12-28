@@ -271,7 +271,11 @@ final class DashboardScreen extends Screen {
         boolean stopped = Icon.color(activity) == Icon.color("frozen");
         // 困りごとがあれば、いましていることより先に見せる。
         String icon =
-                stopped ? activity : c.getBoolean("hungry") ? "hungry" : c.getBoolean("sick") ? "sick" : activity;
+                stopped
+                        ? activity
+                        : c.getBoolean("hungry")
+                                ? "hungry"
+                                : c.getBoolean("sick") ? "sick" : c.contains("problem") ? "stuck" : activity;
         Component food = Ui.t("citizen.food", (int) c.getDouble("food"));
         Component sub = c.contains("problem") ? Ui.text(c, "problem") : food;
         List<Component> tip = new ArrayList<>();
@@ -474,7 +478,11 @@ final class DashboardScreen extends Screen {
         Component banner =
                 !state.equals("active")
                         ? Ui.t("banner." + state)
-                        : stopped > 0 ? Ui.t("banner.partial", stopped) : Ui.t("banner.active");
+                        : stopped == 0
+                                ? Ui.t("banner.active")
+                                : stopped == data.getInt("total")
+                                        ? Ui.t("banner.all")
+                                        : Ui.t("banner.partial", stopped);
         int color = !state.equals("active") ? Icon.color("alert") : Icon.color(stopped > 0 ? "frozen" : "ok");
         Row.clipped(g, font, banner, left, 26, right - left, color);
 
