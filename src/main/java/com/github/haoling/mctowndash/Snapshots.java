@@ -1,0 +1,485 @@
+package com.github.haoling.mctowndash;
+
+import com.github.haoling.mctowndash.Town.Activity;
+import com.github.haoling.mctowndash.Town.Chunk;
+import com.github.haoling.mctowndash.Town.Status;
+import com.minecolonies.api.colony.ICitizenData;
+import com.minecolonies.api.colony.IColony;
+import com.minecolonies.api.colony.IColonyManager;
+import com.minecolonies.api.colony.buildings.IBuilding;
+import com.minecolonies.api.colony.buildings.modules.IAssignsJob;
+import com.minecolonies.api.colony.interactionhandling.IInteractionResponseHandler;
+import com.minecolonies.api.colony.permissions.Action;
+import com.minecolonies.api.colony.requestsystem.request.IRequest;
+import com.minecolonies.api.colony.requestsystem.requestable.IDeliverable;
+import com.minecolonies.api.colony.requestsystem.token.IToken;
+import com.minecolonies.api.colony.workorders.IServerWorkOrder;
+import com.minecolonies.core.tileentities.TileEntityRack;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Tuple;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.items.IItemHandler;
+
+/** 画面 1 枚分のデータを作る。 */
+final class Snapshots {
+    private static final int LOG_LINES = 300;
+
+    private final IColony colony;
+    private final CompoundTag out = new CompoundTag();
+
+    private Snapshots(IColony colony) {
+        this.colony = colony;
+    }
+
+    /** いま立っている町。町の外なら自分の町、それも無ければ近くの町。 */
+    static IColony findColony(ServerPlayer player) {
+        IColonyManager manager = IColonyManager.getInstance();
+        IColony here = manager.getColonyByPosFromWorld(player.level(), player.blockPosition());
+        if (here != null && canView(player, here)) {
+            return here;
+        }
+        IColony own = manager.getIColonyByOwner(player.level(), player);
+        return own != null ? own : manager.getClosestColony(player.level(), player.blockPosition());
+    }
+
+    static boolean canView(ServerPlayer player, IColony colony) {
+        return player.hasPermissions(2) || colony.getPermissions().hasPermission(player, Action.ACCESS_HUTS);
+    }
+
+    static CompoundTag build(IColony colony, String view, String key) {
+        Snapshots s = new Snapshots(colony);
+        s.header();
+        switch (view) {
+            case "overview" -> s.overview();
+            case "map" -> s.map();
+            case "citizens" -> s.citizens();
+            case "citizen" -> s.citizen(key);
+            case "buildings" -> s.buildings();
+            case "building" -> s.building(key);
+            case "requests" -> s.requests();
+            case "log" -> s.log("log", null);
+            default -> {}
+        }
+        return s.out;
+    }
+
+    // ---- 部品 ----
+
+    private void text(CompoundTag tag, String key, Component text) {
+        tag.putString(key, Component.Serializer.toJson(text, colony.getWorld().registryAccess()));
+    }
+
+    /** 個数は 99 を超えると保存できないので、分けて送る。 */
+    private void item(CompoundTag tag, ItemStack stack, int count) {
+        if (!stack.isEmpty()) {
+            tag.put("item", stack.copyWithCount(1).save(colony.getWorld().registryAccess()));
+            tag.putInt("n", count);
+        }
+    }
+
+    private static String low(Enum<?> e) {
+        return e.name().toLowerCase(Locale.ROOT);
+    }
+
+    private static String key(IBuilding building) {
+        return String.valueOf(building.getID().asLong());
+    }
+
+    private Collection<IBuilding> allBuildings() {
+        return colony.getServerBuildingManager().getBuildings().values();
+    }
+
+    private void header() {
+        out.putInt("colony", colony.getID());
+        out.putString("dim", colony.getDimension().location().toString());
+        out.putString("name", colony.getName());
+        out.putString("state", low(colony.getState()));
+        out.putInt("day", colony.getDay());
+        out.putInt("clock", (int) (colony.getWorld().getDayTime() % 24000));
+        int unloaded = 0;
+        int frozen = 0;
+        for (IBuilding b : allBuildings()) {
+            Chunk chunk = Town.chunkAt(colony, b.getPosition());
+            unloaded += chunk == Chunk.UNLOADED ? 1 : 0;
+            frozen += chunk == Chunk.FROZEN ? 1 : 0;
+        }
+        out.putInt("unloaded", unloaded);
+        out.putInt("frozen", frozen);
+    }
+
+    // ---- 概要 ----
+
+    private void overview() {
+        List<ICitizenData> citizens = colony.getCitizenManager().getCitizens();
+        out.putInt("citizens", citizens.size());
+        out.putInt("maxCitizens", colony.getCitizenManager().getMaxCitizens());
+        out.putInt("buildings", allBuildings().size());
+        out.putDouble("happiness", colony.getOverallHappiness());
+        out.putBoolean("raid", colony.getRaiderManager().isRaided());
+
+        ListTag problems = new ListTag();
+        int requests = 0;
+        int hungry = 0;
+        int sick = 0;
+        for (ICitizenData c : citizens) {
+            hungry += Town.isHungry(c) ? 1 : 0;
+            sick += Town.isSick(c) ? 1 : 0;
+            Component what = problemOf(c);
+            if (what != null) {
+                CompoundTag t = new CompoundTag();
+                t.putString("view", "citizen");
+                t.putString("key", String.valueOf(c.getId()));
+                t.putString("icon", Town.isHungry(c) ? "hungry" : Town.isSick(c) ? "sick" : "stuck");
+                text(t, "who", Component.literal(c.getName()));
+                text(t, "what", what);
+                problems.add(t);
+            }
+        }
+        for (IBuilding b : allBuildings()) {
+            requests += Town.requestsOf(b).size();
+            Status status = Town.statusOf(b);
+            if (status == Status.NO_WORKER || status == Status.STUCK) {
+                CompoundTag t = new CompoundTag();
+                t.putString("view", "building");
+                t.putString("key", key(b));
+                t.putString("icon", low(status));
+                text(t, "who", Town.nameOf(b));
+                text(t, "what", Component.translatable("mctowndash.status." + low(status)));
+                problems.add(t);
+            }
+        }
+        out.putInt("requests", requests);
+        out.putInt("hungry", hungry);
+        out.putInt("sick", sick);
+        out.put("problems", problems);
+
+        ListTag works = new ListTag();
+        for (IServerWorkOrder order : colony.getWorkManager().getWorkOrders().values()) {
+            CompoundTag t = new CompoundTag();
+            text(t, "name", order.getDisplayName());
+            t.putInt("level", order.getTargetLevel());
+            t.putBoolean("claimed", order.isClaimed());
+            if (order.isClaimed() && order.getStage() != null) {
+                t.putString("stage", low(order.getStage()));
+            }
+            IBuilding at = colony.getServerBuildingManager().getBuilding(order.getLocation());
+            if (at != null) {
+                t.putString("key", key(at));
+            }
+            works.add(t);
+        }
+        out.put("works", works);
+    }
+
+    private Component problemOf(ICitizenData c) {
+        if (Town.isHungry(c)) {
+            return Component.translatable("mctowndash.problem.hungry", (int) c.getSaturation());
+        }
+        if (Town.isSick(c)) {
+            return Component.translatable("mctowndash.problem.sick");
+        }
+        List<IInteractionResponseHandler> troubles = Town.troublesOf(c);
+        return troubles.isEmpty() ? null : troubles.get(0).getInquiry();
+    }
+
+    // ---- 地図 ----
+
+    private void map() {
+        out.put("map", TownMap.build(colony));
+        ListTag buildings = new ListTag();
+        for (IBuilding b : allBuildings()) {
+            CompoundTag t = buildingRow(b);
+            Tuple<BlockPos, BlockPos> corners = b.getCorners();
+            BlockPos p = b.getPosition();
+            BlockPos a = corners == null || corners.getA() == null ? p : corners.getA();
+            BlockPos z = corners == null || corners.getB() == null ? p : corners.getB();
+            t.putIntArray(
+                    "box",
+                    new int[] {
+                        Math.min(a.getX(), z.getX()),
+                        Math.min(a.getZ(), z.getZ()),
+                        Math.max(a.getX(), z.getX()),
+                        Math.max(a.getZ(), z.getZ())
+                    });
+            buildings.add(t);
+        }
+        out.put("buildings", buildings);
+        ListTag people = new ListTag();
+        for (ICitizenData c : colony.getCitizenManager().getCitizens()) {
+            BlockPos p = Town.positionOf(c);
+            if (p == null || p.equals(BlockPos.ZERO)) {
+                continue;
+            }
+            CompoundTag t = citizenRow(c);
+            t.putIntArray("pos", new int[] {p.getX(), p.getY(), p.getZ()});
+            people.add(t);
+        }
+        out.put("citizens", people);
+    }
+
+    // ---- 住民 ----
+
+    private CompoundTag citizenRow(ICitizenData c) {
+        CompoundTag t = new CompoundTag();
+        t.putString("key", String.valueOf(c.getId()));
+        t.putString("name", c.getName());
+        text(t, "job", Town.jobOf(c));
+        Activity activity = Town.activityOf(c);
+        t.putString("activity", low(activity));
+        t.putDouble("food", c.getSaturation());
+        t.putBoolean("hungry", Town.isHungry(c));
+        t.putBoolean("sick", Town.isSick(c));
+        c.getEntity()
+                .ifPresent(
+                        e -> {
+                            t.putFloat("hp", e.getHealth());
+                            t.putFloat("maxHp", e.getMaxHealth());
+                        });
+        Component problem = problemOf(c);
+        if (problem != null) {
+            text(t, "problem", problem);
+        }
+        return t;
+    }
+
+    private void citizens() {
+        ListTag list = new ListTag();
+        List<ICitizenData> all = new ArrayList<>(colony.getCitizenManager().getCitizens());
+        all.sort(Comparator.comparingInt(ICitizenData::getId));
+        all.forEach(c -> list.add(citizenRow(c)));
+        out.put("citizens", list);
+    }
+
+    private void citizen(String key) {
+        ICitizenData c = null;
+        try {
+            c = colony.getCitizenManager().getCivilian(Integer.parseInt(key));
+        } catch (NumberFormatException ignored) {
+            // 下の「見つからない」に任せる。
+        }
+        if (c == null) {
+            out.putBoolean("missing", true);
+            return;
+        }
+        CompoundTag t = citizenRow(c);
+        t.putDouble("happiness", c.getCitizenHappinessHandler().getHappiness(colony, c));
+        BlockPos p = Town.positionOf(c);
+        if (p != null) {
+            t.putIntArray("pos", new int[] {p.getX(), p.getY(), p.getZ()});
+        }
+        if (c.getStatus() != null) {
+            text(t, "doing", Component.translatable(c.getStatus().getTranslationKey()));
+        }
+        if (Town.isSick(c) && c.getCitizenDiseaseHandler().getDisease() != null) {
+            text(t, "disease", c.getCitizenDiseaseHandler().getDisease().name());
+        }
+        link(t, "home", c.getHomeBuilding());
+        link(t, "work", c.getWorkBuilding());
+
+        ListTag troubles = new ListTag();
+        for (IInteractionResponseHandler h : Town.troublesOf(c)) {
+            CompoundTag row = new CompoundTag();
+            text(row, "text", h.getInquiry());
+            troubles.add(row);
+        }
+        t.put("troubles", troubles);
+
+        ListTag eaten = new ListTag();
+        for (Item food : c.getCitizenFoodHandler().getLastEatenFoods()) {
+            CompoundTag row = new CompoundTag();
+            item(row, new ItemStack(food), 1);
+            eaten.add(row);
+        }
+        t.put("eaten", eaten);
+
+        ListTag skills = new ListTag();
+        c.getCitizenSkillHandler()
+                .getSkills()
+                .forEach(
+                        (skill, data) -> {
+                            CompoundTag row = new CompoundTag();
+                            row.putString("skill", low(skill));
+                            row.putInt("level", data.getLevel());
+                            skills.add(row);
+                        });
+        t.put("skills", skills);
+
+        List<ItemStack> stock = new ArrayList<>();
+        collect(c.getInventory(), stock);
+        t.put("items", stockTag(stock));
+        out.put("citizen", t);
+        log("log", c);
+    }
+
+    private void link(CompoundTag tag, String name, IBuilding building) {
+        if (building != null) {
+            text(tag, name, Town.nameOf(building));
+            tag.putString(name + "Key", key(building));
+        }
+    }
+
+    // ---- 施設 ----
+
+    private CompoundTag buildingRow(IBuilding b) {
+        CompoundTag t = new CompoundTag();
+        t.putString("key", key(b));
+        text(t, "name", Town.nameOf(b));
+        t.putString(
+                "block", BuiltInRegistries.BLOCK.getKey(b.getBuildingType().getBuildingBlock()).toString());
+        t.putInt("level", b.getBuildingLevel());
+        t.putInt("maxLevel", b.getMaxBuildingLevel());
+        t.putString("status", low(Town.statusOf(b)));
+        t.putInt("requests", Town.requestsOf(b).size());
+        t.putIntArray("pos", new int[] {b.getPosition().getX(), b.getPosition().getY(), b.getPosition().getZ()});
+        ListTag staff = new ListTag();
+        for (ICitizenData c : b.getAllAssignedCitizen()) {
+            staff.add(citizenRow(c));
+        }
+        t.put("staff", staff);
+        t.putBoolean("workplace", b.hasModule(IAssignsJob.class));
+        return t;
+    }
+
+    private void buildings() {
+        List<IBuilding> all = new ArrayList<>(allBuildings());
+        // 困っている施設を上に出す。
+        all.sort(
+                Comparator.<IBuilding>comparingInt(b -> Town.statusOf(b).ordinal())
+                        .thenComparing(b -> b.getBuildingType().getRegistryName().toString())
+                        .thenComparing(IBuilding::getID));
+        ListTag list = new ListTag();
+        all.forEach(b -> list.add(buildingRow(b)));
+        out.put("buildings", list);
+    }
+
+    private void building(String key) {
+        IBuilding b = null;
+        try {
+            b = colony.getServerBuildingManager().getBuilding(BlockPos.of(Long.parseLong(key)));
+        } catch (NumberFormatException ignored) {
+            // 下の「見つからない」に任せる。
+        }
+        if (b == null) {
+            out.putBoolean("missing", true);
+            return;
+        }
+        CompoundTag t = buildingRow(b);
+        ListTag requests = new ListTag();
+        addRequests(b, requests);
+        t.put("requestList", requests);
+
+        Set<BlockPos> containers = new LinkedHashSet<>();
+        containers.add(b.getPosition());
+        containers.addAll(b.getContainers());
+        List<ItemStack> stock = new ArrayList<>();
+        int hidden = 0;
+        for (BlockPos pos : containers) {
+            if (Town.chunkAt(colony, pos) == Chunk.UNLOADED) {
+                hidden++;
+            } else if (colony.getWorld().getBlockEntity(pos) instanceof TileEntityRack rack) {
+                collect(rack.getInventory(), stock);
+            }
+        }
+        t.putInt("hidden", hidden);
+        t.put("items", stockTag(stock));
+        out.put("building", t);
+    }
+
+    private static void collect(IItemHandler from, List<ItemStack> into) {
+        for (int i = 0; i < from.getSlots(); i++) {
+            ItemStack stack = from.getStackInSlot(i);
+            if (stack.isEmpty()) {
+                continue;
+            }
+            ItemStack same = null;
+            for (ItemStack seen : into) {
+                if (ItemStack.isSameItemSameComponents(seen, stack)) {
+                    same = seen;
+                    break;
+                }
+            }
+            if (same == null) {
+                into.add(stack.copy());
+            } else {
+                same.grow(stack.getCount());
+            }
+        }
+    }
+
+    private ListTag stockTag(List<ItemStack> stock) {
+        stock.sort(Comparator.comparingInt(ItemStack::getCount).reversed());
+        ListTag list = new ListTag();
+        for (ItemStack stack : stock) {
+            CompoundTag t = new CompoundTag();
+            item(t, stack, stack.getCount());
+            list.add(t);
+        }
+        return list;
+    }
+
+    // ---- 依頼とログ ----
+
+    private void requests() {
+        ListTag list = new ListTag();
+        allBuildings().forEach(b -> addRequests(b, list));
+        out.put("requestList", list);
+    }
+
+    private void addRequests(IBuilding b, ListTag into) {
+        // プレイヤーが渡すしかない依頼と、まだ町の中で手配を試している依頼を分ける。
+        Set<IToken<?>> manual = new HashSet<>(colony.getRequestManager().getPlayerResolver().getAllAssignedRequests());
+        Set<IToken<?>> retrying =
+                new HashSet<>(colony.getRequestManager().getRetryingRequestResolver().getAllAssignedRequests());
+        Town.requestsOf(b)
+                .forEach(
+                        (token, request) -> {
+                            CompoundTag t = new CompoundTag();
+                            text(t, "what", request.getShortDisplayString());
+                            text(t, "where", Town.nameOf(b));
+                            t.putString("key", key(b));
+                            t.putString(
+                                    "state",
+                                    manual.contains(token) ? "player" : retrying.contains(token) ? "retrying" : "working");
+                            b.getCitizenForRequest(token).ifPresent(c -> t.putString("who", c.getName()));
+                            List<ItemStack> show = request.getDisplayStacks();
+                            if (!show.isEmpty()) {
+                                item(t, show.get(0), countOf(request));
+                            }
+                            into.add(t);
+                        });
+    }
+
+    private static int countOf(IRequest<?> request) {
+        return request.getRequest() instanceof IDeliverable d ? d.getCount() : 1;
+    }
+
+    private void log(String name, ICitizenData citizen) {
+        ListTag list = new ListTag();
+        for (TownLog.Entry e : TownLog.get(colony.getWorld().getServer()).read(colony, citizen, LOG_LINES)) {
+            CompoundTag t = new CompoundTag();
+            t.putLong("t", e.time());
+            t.putInt("d", e.day());
+            t.putInt("c", e.clock());
+            t.putString("name", e.name());
+            t.putInt("who", e.citizen());
+            t.putString("k", low(e.kind()));
+            text(t, "text", e.text());
+            list.add(t);
+        }
+        out.put(name, list);
+    }
+}

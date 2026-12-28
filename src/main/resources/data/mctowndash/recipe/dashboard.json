@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [" G ", "RBR", " I "],
+  "key": {
+    "G": { "item": "minecraft:glass_pane" },
+    "R": { "item": "minecraft:redstone" },
+    "B": { "item": "minecraft:book" },
+    "I": { "item": "minecraft:iron_ingot" }
+  },
+  "result": { "id": "mctowndash:dashboard", "count": 1 }
+}
