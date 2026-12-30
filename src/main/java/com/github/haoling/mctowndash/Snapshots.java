@@ -18,10 +18,12 @@ import com.minecolonies.core.tileentities.TileEntityRack;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -65,6 +67,7 @@ final class Snapshots {
         s.header();
         switch (view) {
             case "overview" -> s.overview();
+            case "happiness" -> s.happiness(key);
             case "map" -> s.map();
             case "citizens" -> s.citizens();
             case "citizen" -> s.citizen(key);
@@ -130,6 +133,7 @@ final class Snapshots {
         out.putInt("maxCitizens", colony.getCitizenManager().getMaxCitizens());
         out.putInt("buildings", allBuildings().size());
         out.putDouble("happiness", colony.getOverallHappiness());
+        out.put("factors", townFactors());
         out.putBoolean("raid", colony.getRaiderManager().isRaided());
 
         ListTag problems = new ListTag();
@@ -208,6 +212,71 @@ final class Snapshots {
         }
         List<IInteractionResponseHandler> troubles = Town.troublesOf(c);
         return troubles.isEmpty() ? null : troubles.get(0).getInquiry();
+    }
+
+    // ---- 幸福度 ----
+
+    private static CompoundTag factorTag(Happiness.Factor f) {
+        CompoundTag t = new CompoundTag();
+        t.putString("id", f.id());
+        t.putDouble("value", f.value());
+        t.putDouble("weight", f.weight());
+        t.putDouble("points", f.points());
+        t.putInt("days", f.days());
+        t.putBoolean("expires", f.expires());
+        return t;
+    }
+
+    /** 要因ごとに、下げている人と上げている人を分けて数える。点数は町の平均への影響。 */
+    private ListTag townFactors() {
+        List<ICitizenData> citizens = colony.getCitizenManager().getCitizens();
+        Map<String, double[]> down = new HashMap<>();
+        Map<String, double[]> up = new HashMap<>();
+        for (ICitizenData c : citizens) {
+            for (Happiness.Factor f : Happiness.of(colony, c)) {
+                double[] sum = (f.points() < 0 ? down : up).computeIfAbsent(f.id(), id -> new double[2]);
+                sum[0]++;
+                sum[1] += f.points() / citizens.size();
+            }
+        }
+        List<CompoundTag> rows = new ArrayList<>();
+        for (Map<String, double[]> side : List.of(down, up)) {
+            side.forEach(
+                    (id, sum) -> {
+                        CompoundTag t = new CompoundTag();
+                        t.putString("id", id);
+                        t.putInt("n", (int) sum[0]);
+                        t.putDouble("points", sum[1]);
+                        rows.add(t);
+                    });
+        }
+        rows.sort(Comparator.comparingDouble(t -> t.getDouble("points")));
+        ListTag list = new ListTag();
+        list.addAll(rows);
+        return list;
+    }
+
+    /** key が空なら町全体の要因、要因の名前ならその影響を受けている住民。 */
+    private void happiness(String key) {
+        out.putDouble("happiness", colony.getOverallHappiness());
+        if (key.isEmpty()) {
+            out.put("factors", townFactors());
+            return;
+        }
+        List<CompoundTag> rows = new ArrayList<>();
+        for (ICitizenData c : colony.getCitizenManager().getCitizens()) {
+            for (Happiness.Factor f : Happiness.of(colony, c)) {
+                if (f.id().equals(key)) {
+                    CompoundTag t = citizenRow(c);
+                    t.put("factor", factorTag(f));
+                    rows.add(t);
+                }
+            }
+        }
+        rows.sort(Comparator.comparingDouble(t -> t.getCompound("factor").getDouble("points")));
+        ListTag list = new ListTag();
+        list.addAll(rows);
+        out.put("citizens", list);
     }
 
     // ---- 地図 ----
@@ -291,6 +360,9 @@ final class Snapshots {
         }
         CompoundTag t = citizenRow(c);
         t.putDouble("happiness", c.getCitizenHappinessHandler().getHappiness(colony, c));
+        ListTag factors = new ListTag();
+        Happiness.of(colony, c).forEach(f -> factors.add(factorTag(f)));
+        t.put("factors", factors);
         BlockPos p = Town.positionOf(c);
         if (p != null) {
             t.putIntArray("pos", new int[] {p.getX(), p.getY(), p.getZ()});
