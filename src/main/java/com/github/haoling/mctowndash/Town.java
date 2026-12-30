@@ -14,7 +14,7 @@ import com.minecolonies.api.colony.workorders.IServerWorkOrder;
 import com.minecolonies.api.entity.ai.JobStatus;
 import com.minecolonies.api.entity.ai.statemachine.states.CitizenAIState;
 import com.minecolonies.api.entity.ai.statemachine.states.IState;
-import com.minecolonies.api.util.constant.CitizenConstants;
+import com.minecolonies.core.entity.ai.minimal.EntityAIEatTask;
 import com.minecolonies.core.entity.citizen.EntityCitizen;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -93,8 +93,14 @@ final class Town {
         };
     }
 
+    /** 食べに行くはずの満腹度になっているか。ここまで減るまでは、食べないのがふつう。 */
+    static boolean shouldEat(ICitizenData citizen) {
+        return citizen.getSaturation() <= EntityAIEatTask.RESTAURANT_LIMIT;
+    }
+
+    /** 食べに行くはずなのに、しばらく食べられずに困っているか。 */
     static boolean isHungry(ICitizenData citizen) {
-        return citizen.getSaturation() <= CitizenConstants.LOW_SATURATION;
+        return shouldEat(citizen) && LogWatcher.isStarving(citizen);
     }
 
     static boolean isSick(ICitizenData citizen) {

@@ -42,12 +42,16 @@ public final class LogWatcher {
     /** 同じ困りごとを、続けて書かない時間。 */
     private static final long REPEAT_MS = 10 * 60 * 1000L;
     private static final int MAX_FAILURES = 3;
+    /** 食べに行くはずの満腹度のまま、これだけたったら困っているとみなす（5 分）。 */
+    static final int STARVING_TICKS = 5 * 60 * 20;
 
     private static final class Person {
         Activity logged;
         Activity candidate;
         int seen;
         boolean hungry;
+        /** 食べに行くはずの満腹度になってから、動ける状態で過ごした時間。 */
+        int hungryTicks;
         final Map<String, Long> troubles = new HashMap<>();
     }
 
@@ -63,6 +67,13 @@ public final class LogWatcher {
     private static int failures;
 
     private LogWatcher() {}
+
+    /** 食べに行くはずの満腹度のまま、しばらく食べられていないか。 */
+    static boolean isStarving(ICitizenData citizen) {
+        State state = STATES.get(TownLog.key(citizen.getColony()));
+        Person p = state == null ? null : state.people.get(citizen.getId());
+        return p != null && p.hungryTicks >= STARVING_TICKS;
+    }
 
     static void clear() {
         STATES.clear();
@@ -136,12 +147,17 @@ public final class LogWatcher {
             if (p == null) {
                 p = new Person();
                 p.logged = now;
-                p.hungry = Town.isHungry(citizen);
                 state.people.put(citizen.getId(), p);
             }
             watchActivity(colony, citizen, p, now);
             if (now == Activity.UNLOADED || now == Activity.FROZEN) {
                 continue;
+            }
+            if (!Town.shouldEat(citizen)) {
+                p.hungryTicks = 0;
+            } else if (now != Activity.SLEEP && now != Activity.FLEE && now != Activity.ABSENT) {
+                // 寝ている間や逃げている間は食べに行けないので、数えない。
+                p.hungryTicks += CITIZEN_TICKS;
             }
             boolean hungry = Town.isHungry(citizen);
             if (hungry && !p.hungry) {
@@ -253,7 +269,7 @@ public final class LogWatcher {
                 });
     }
 
-    private static String oneDigit(double value) {
+    static String oneDigit(double value) {
         return String.format(Locale.ROOT, "%.1f", value);
     }
 

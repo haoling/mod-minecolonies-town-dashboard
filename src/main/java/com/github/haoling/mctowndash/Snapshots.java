@@ -227,7 +227,7 @@ final class Snapshots {
 
     private Component problemOf(ICitizenData c) {
         if (Town.isHungry(c)) {
-            return Component.translatable("mctowndash.problem.hungry", (int) c.getSaturation());
+            return Component.translatable("mctowndash.problem.hungry", LogWatcher.oneDigit(c.getSaturation()));
         }
         if (Town.isSick(c)) {
             return Component.translatable("mctowndash.problem.sick");
