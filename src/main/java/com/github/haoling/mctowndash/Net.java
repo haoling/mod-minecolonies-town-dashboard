@@ -55,6 +55,22 @@ public final class Net {
         }
     }
 
+    /** 依頼の取り消し。 */
+    public record Cancel(String dim, int colony, String token) implements CustomPacketPayload {
+        public static final Type<Cancel> TYPE = new Type<>(McTownDash.id("cancel"));
+        public static final StreamCodec<ByteBuf, Cancel> CODEC =
+                StreamCodec.composite(
+                        ByteBufCodecs.stringUtf8(128), Cancel::dim,
+                        ByteBufCodecs.VAR_INT, Cancel::colony,
+                        ByteBufCodecs.stringUtf8(64), Cancel::token,
+                        Cancel::new);
+
+        @Override
+        public Type<Cancel> type() {
+            return TYPE;
+        }
+    }
+
     private Net() {}
 
     static void register(RegisterPayloadHandlersEvent event) {
@@ -65,6 +81,14 @@ public final class Net {
                 (q, ctx) -> {
                     if (ctx.player() instanceof ServerPlayer player) {
                         answer(player, q);
+                    }
+                });
+        registrar.playToServer(
+                Cancel.TYPE,
+                Cancel.CODEC,
+                (c, ctx) -> {
+                    if (ctx.player() instanceof ServerPlayer player) {
+                        cancel(player, c);
                     }
                 });
         registrar.playToClient(Reply.TYPE, Reply.CODEC, (r, ctx) -> clientHandler.accept(r));
@@ -80,14 +104,29 @@ public final class Net {
         }
     }
 
-    private static void answer(ServerPlayer player, Query q) {
-        ResourceLocation dim = ResourceLocation.tryParse(q.dim());
-        if (dim == null) {
+    private static IColony find(String dimension, int id) {
+        ResourceLocation dim = ResourceLocation.tryParse(dimension);
+        return dim == null
+                ? null
+                : IColonyManager.getInstance()
+                        .getColonyByDimension(id, ResourceKey.create(Registries.DIMENSION, dim));
+    }
+
+    private static void cancel(ServerPlayer player, Cancel c) {
+        IColony colony = find(c.dim(), c.colony());
+        if (colony == null || !Snapshots.canManage(player, colony)) {
             return;
         }
-        IColony colony =
-                IColonyManager.getInstance()
-                        .getColonyByDimension(q.colony(), ResourceKey.create(Registries.DIMENSION, dim));
+        try {
+            Requests.cancel(player, colony, c.token());
+        } catch (RuntimeException | LinkageError e) {
+            McTownDash.LOG.error("依頼を取り消せなかった: {}", c.token(), e);
+            player.displayClientMessage(Component.translatable("mctowndash.msg.cancel_error"), false);
+        }
+    }
+
+    private static void answer(ServerPlayer player, Query q) {
+        IColony colony = find(q.dim(), q.colony());
         if (colony != null && Snapshots.canView(player, colony)) {
             send(player, colony, false, q.view(), q.key());
         }
@@ -95,7 +134,7 @@ public final class Net {
 
     private static void send(ServerPlayer player, IColony colony, boolean open, String view, String key) {
         try {
-            PacketDistributor.sendToPlayer(player, new Reply(open, view, key, Snapshots.build(colony, view, key)));
+            PacketDistributor.sendToPlayer(player, new Reply(open, view, key, Snapshots.build(player, colony, view, key)));
         } catch (RuntimeException | LinkageError e) {
             // MineColonies の版が違っても、サーバーは落とさない。
             McTownDash.LOG.error("画面のデータを作れなかった: {} {}", view, key, e);

@@ -30,6 +30,53 @@ abstract class Row {
         return this;
     }
 
+    /** 押された。x は行の左端から。 */
+    boolean press(Font font, double x, int w) {
+        if (click == null) {
+            return false;
+        }
+        click.run();
+        return true;
+    }
+
+    /** 右端に押しボタンを付ける。ボタンの外は、もとの行のまま。 */
+    Row withButton(Component label, int color, List<Component> tip, Runnable action) {
+        Row inner = this;
+        return new Row() {
+            private int buttonWidth(Font f) {
+                return f.width(label) + 10;
+            }
+
+            @Override
+            int height() {
+                return inner.height();
+            }
+
+            @Override
+            boolean press(Font f, double x, int w) {
+                if (x >= w - buttonWidth(f)) {
+                    action.run();
+                    return true;
+                }
+                return inner.press(f, x, w - buttonWidth(f) - 2);
+            }
+
+            @Override
+            void render(GuiGraphics g, Font f, int x, int y, int w, int mx, int my, boolean over, Hover hover) {
+                int bw = buttonWidth(f);
+                int bx = x + w - bw;
+                boolean onButton = over && mx >= bx;
+                inner.render(g, f, x, y, w - bw - 2, mx, my, over && !onButton, hover);
+                g.fill(bx, y, x + w, y + height() - 1, onButton ? 0x60FFFFFF : 0x38FFFFFF);
+                g.renderOutline(bx, y, bw, height() - 1, color);
+                g.drawString(f, label, bx + 5, y + (height() - 9) / 2, color);
+                if (onButton) {
+                    hover.lines = tip;
+                }
+            }
+        };
+    }
+
     static void clipped(GuiGraphics g, Font font, Component text, int x, int y, int w, int color) {
         if (font.width(text) <= w) {
             g.drawString(font, text, x, y, color);

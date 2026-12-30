@@ -38,6 +38,8 @@ final class DashboardScreen extends Screen {
     /** 画面を移った直後で、まだ中身が届いていない。 */
     private boolean waiting;
     private String logKind = "all";
+    /** 1 回押されて、もう一度押されるのを待っている取り消し。 */
+    private String confirming = "";
     private List<Row> rows = List.of();
     private double scroll;
     private int ticks;
@@ -115,6 +117,7 @@ final class DashboardScreen extends Screen {
         view = nextView;
         key = nextKey;
         scroll = nextScroll;
+        confirming = "";
         waiting = true;
         ticks = 0;
         ask();
@@ -543,8 +546,33 @@ final class DashboardScreen extends Screen {
                             Icon.color(state),
                             sub,
                             List.of(Ui.text(r, "what"), Ui.t("request." + state + ".tip")));
-            out.add(withPlace ? row.onClick(() -> go("building", r.getString("key"))) : row);
+            if (withPlace) {
+                row.onClick(() -> go("building", r.getString("key")));
+            }
+            out.add(data.getBoolean("manage") && r.contains("token") ? cancelButton(row, r.getString("token")) : row);
         }
+    }
+
+    /** 押し間違いで消えないように、2 回押して取り消す。 */
+    private Row cancelButton(Row row, String token) {
+        boolean sure = token.equals(confirming);
+        return row.withButton(
+                Ui.t(sure ? "request.cancel.sure" : "request.cancel"),
+                sure ? Icon.color("alert") : 0xFFC8D4DC,
+                List.of(Ui.t("request.cancel.tip")),
+                () -> {
+                    if (sure) {
+                        confirming = "";
+                        PacketDistributor.sendToServer(
+                                new Net.Cancel(data.getString("dim"), data.getInt("colony"), token));
+                        // 続けて頼めば、取り消した後の一覧が届く。
+                        ticks = 0;
+                        ask();
+                    } else {
+                        confirming = token;
+                    }
+                    rebuild();
+                });
     }
 
     private void log(List<Row> out, boolean withName) {
@@ -679,11 +707,7 @@ final class DashboardScreen extends Screen {
         for (Row row : rows) {
             int h = row.height();
             if (my >= y && my < y + h) {
-                if (row.click != null) {
-                    row.click.run();
-                    return true;
-                }
-                return false;
+                return mx < left + rowWidth() && row.press(font, mx - left, rowWidth());
             }
             y += h;
         }

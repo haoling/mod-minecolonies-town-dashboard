@@ -62,9 +62,15 @@ final class Snapshots {
         return player.hasPermissions(2) || colony.getPermissions().hasPermission(player, Action.ACCESS_HUTS);
     }
 
-    static CompoundTag build(IColony colony, String view, String key) {
+    /** 依頼を取り消せるか。MineColonies の画面から取り消すときと同じ権限。 */
+    static boolean canManage(ServerPlayer player, IColony colony) {
+        return player.hasPermissions(2) || colony.getPermissions().hasPermission(player, Action.MANAGE_HUTS);
+    }
+
+    static CompoundTag build(ServerPlayer player, IColony colony, String view, String key) {
         Snapshots s = new Snapshots(colony);
         s.header();
+        s.out.putBoolean("manage", canManage(player, colony));
         switch (view) {
             case "overview" -> s.overview();
             case "happiness" -> s.happiness(key);
@@ -536,6 +542,9 @@ final class Snapshots {
                             text(t, "what", request.getShortDisplayString());
                             text(t, "where", Town.nameOf(b));
                             t.putString("key", key(b));
+                            if (Requests.canCancel(request)) {
+                                t.putString("token", Requests.id(token));
+                            }
                             t.putString(
                                     "state",
                                     waitsForPlayer(token) ? "player" : retrying.contains(token) ? "retrying" : "working");

@@ -215,6 +215,19 @@ public final class LogWatcher {
         state.requests = now;
     }
 
+    /** 端末から取り消した依頼を、「片付いた」とは別に残す。 */
+    static void onCancelled(IColony colony, IBuilding building, IToken<?> token, Component what, Player player) {
+        State state = STATES.get(TownLog.key(colony));
+        if (state != null && state.requests != null && state.requests.containsKey(building.getID())) {
+            state.requests.get(building.getID()).remove(token);
+        }
+        write(
+                colony,
+                null,
+                Kind.REQUEST,
+                text("request.cancelled", player.getName(), Town.nameOf(building), what));
+    }
+
     /** 食べる直前に呼ばれる（まだ食べ物が減っていない）。 */
     public static void onMeal(ItemStack food, AbstractEntityCitizen citizen, Player player) {
         if (citizen.level().isClientSide || citizen.getCitizenData() == null || food.isEmpty()) {
