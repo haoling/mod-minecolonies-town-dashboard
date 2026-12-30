@@ -31,7 +31,11 @@ interface Icon {
     }
 
     static Icon colony(String file) {
-        ResourceLocation rl = ResourceLocation.fromNamespaceAndPath("minecolonies", "textures/icons/" + file + ".png");
+        return texture("textures/icons/" + file + ".png");
+    }
+
+    private static Icon texture(String path) {
+        ResourceLocation rl = ResourceLocation.fromNamespaceAndPath("minecolonies", path);
         // 絵の元の大きさに関係なく、全体を枠に収める。
         return (g, x, y, size) -> g.blit(rl, x, y, size, size, 0, 0, 16, 16, 16, 16);
     }
@@ -55,14 +59,16 @@ interface Icon {
             case "building" -> item(Items.IRON_AXE);
             case "idle" -> colony("leisure");
             case "life" -> item(Items.CAKE);
+            case "happy" -> texture("textures/gui/happy_icon.png");
+            case "unhappy" -> texture("textures/gui/unhappy_icon.png");
             default -> colony("information");
         };
     }
 
     static int color(String name) {
         return switch (name) {
-            case "ok", "work", "meal" -> 0xFF7FE07F;
-            case "stuck", "hungry", "sick", "alert", "flee", "player" -> 0xFFFF7B6B;
+            case "ok", "work", "meal", "happy" -> 0xFF7FE07F;
+            case "stuck", "hungry", "sick", "alert", "flee", "player", "unhappy" -> 0xFFFF7B6B;
             case "waiting", "no_worker", "queued", "building", "retrying", "request" -> 0xFFFFD04A;
             case "unloaded", "frozen", "absent" -> 0xFFC79BFF;
             default -> 0xFFC8D4DC;

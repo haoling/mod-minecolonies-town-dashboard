@@ -8,6 +8,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
+import net.minecraft.locale.Language;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -63,6 +64,29 @@ final class Ui {
     static String realTime(long millis) {
         ZonedDateTime time = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault());
         return time.format(time.toLocalDate().equals(LocalDate.now()) ? TODAY : OLDER);
+    }
+
+    /** 幸福度。差し引きのある要因が 1 つも無いと、MineColonies は数を出せない。 */
+    static String score(double happiness) {
+        return Double.isFinite(happiness) ? String.format("%.1f", happiness) : "-";
+    }
+
+    /** 幸福度の増減。小さい数は 0 に見えないように、桁を増やす。 */
+    static String points(double points) {
+        return String.format(Math.abs(points) < 0.095 ? "%+.2f" : "%+.1f", points);
+    }
+
+    static Component factor(String id) {
+        return id.equals("research")
+                ? t("happiness.research")
+                : Component.translatable("com.minecolonies.coremod.gui.townhall.happiness." + id);
+    }
+
+    /** その要因で上がる、または下がるわけ。知らない要因は MineColonies の説明を出す。 */
+    static MutableComponent reason(String id, boolean up) {
+        String key = "mctowndash.happiness." + (up ? "up." : "down.") + id;
+        return Component.translatable(
+                Language.getInstance().has(key) ? key : "com.minecolonies.coremod.gui.townhall.happiness.desc." + id);
     }
 
     /** ゲーム内の時刻。0 が朝 6 時。 */

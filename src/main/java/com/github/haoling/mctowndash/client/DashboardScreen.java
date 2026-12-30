@@ -175,6 +175,7 @@ final class DashboardScreen extends Screen {
         } else {
             switch (view) {
                 case "overview" -> overview(out);
+                case "happiness" -> happiness(out);
                 case "citizens" -> list("citizens").forEach(c -> out.add(citizenRow(c)));
                 case "citizen" -> citizen(out, data.getCompound("citizen"));
                 case "buildings" -> list("buildings").forEach(b -> out.add(buildingRow(b)));
@@ -213,11 +214,11 @@ final class DashboardScreen extends Screen {
                         Ui.t(
                                 "overview.people",
                                 data.getInt("citizens"),
-                                data.getInt("maxCitizens"),
-                                String.format("%.1f", data.getDouble("happiness"))),
+                                data.getInt("maxCitizens")),
                         Row.WHITE));
         out.add(line(Ui.t("overview.counts", data.getInt("buildings"), data.getInt("requests")), Row.WHITE));
         out.add(line(Ui.t("overview.health", data.getInt("hungry"), data.getInt("sick")), Row.WHITE));
+        out.add(happinessSummary());
         if (data.getBoolean("raid")) {
             out.add(line(Ui.t("overview.raid"), Icon.color("alert")));
         }
@@ -264,6 +265,107 @@ final class DashboardScreen extends Screen {
                             List.of());
             out.add(w.contains("key") ? row.onClick(() -> go("building", w.getString("key"))) : row);
         }
+    }
+
+    // ---- 幸福度 ----
+
+    /** 概要に出す 1 行。効いている順に 3 つまで名前を出す。 */
+    private Row happinessSummary() {
+        List<CompoundTag> factors = list("factors");
+        List<CompoundTag> down = factors.stream().filter(f -> f.getDouble("points") < 0).toList();
+        List<CompoundTag> up = factors.stream().filter(f -> f.getDouble("points") >= 0).toList().reversed();
+        var sub = Component.empty();
+        if (!down.isEmpty()) {
+            sub.append(Ui.t("happiness.summary.down", names(down))).append("  ");
+        }
+        if (!up.isEmpty()) {
+            sub.append(Ui.t("happiness.summary.up", names(up)));
+        }
+        double score = data.getDouble("happiness");
+        return Row.entry(
+                        Icon.of(score < 5 ? "unhappy" : "happy"),
+                        Ui.t("citizen.happiness", Ui.score(score)),
+                        Ui.t("happiness.open"),
+                        0xFF8FC8FF,
+                        factors.isEmpty() ? Ui.t("happiness.even") : sub,
+                        List.of())
+                .onClick(() -> go("happiness", ""));
+    }
+
+    private static Component names(List<CompoundTag> factors) {
+        var out = Component.empty();
+        for (int i = 0; i < Math.min(3, factors.size()); i++) {
+            out.append(i == 0 ? Component.empty() : Ui.t("happiness.comma"))
+                    .append(Ui.factor(factors.get(i).getString("id")));
+        }
+        return out;
+    }
+
+    private void happiness(List<Row> out) {
+        if (!key.isEmpty()) {
+            factorCitizens(out);
+            return;
+        }
+        out.add(line(Ui.t("citizen.happiness", Ui.score(data.getDouble("happiness"))), Row.WHITE));
+        out.add(line(Ui.t("happiness.note"), Row.GRAY));
+        List<CompoundTag> all = list("factors");
+        for (boolean up : new boolean[] {false, true}) {
+            out.add(Row.title(Ui.t(up ? "happiness.up" : "happiness.down")));
+            // 効いているものを上に出す。
+            List<CompoundTag> side = all.stream().filter(f -> f.getDouble("points") >= 0 == up).toList();
+            if (side.isEmpty()) {
+                out.add(line(Ui.t("none"), Row.GRAY));
+            }
+            for (CompoundTag f : up ? side.reversed() : side) {
+                String id = f.getString("id");
+                Component reason = Ui.reason(id, up);
+                Row row =
+                        Row.entry(
+                                Icon.of(up ? "happy" : "unhappy"),
+                                Ui.factor(id),
+                                Ui.t("happiness.people", f.getInt("n"), Ui.points(f.getDouble("points"))),
+                                Icon.color(up ? "happy" : "unhappy"),
+                                reason,
+                                List.of(reason));
+                out.add(row.onClick(() -> go("happiness", id)));
+            }
+        }
+    }
+
+    private void factorCitizens(List<Row> out) {
+        out.add(Row.title(Ui.factor(key)));
+        List<CompoundTag> citizens = list("citizens");
+        if (citizens.isEmpty()) {
+            out.add(line(Ui.t("happiness.nobody"), Row.GRAY));
+        }
+        for (CompoundTag c : citizens) {
+            CompoundTag f = c.getCompound("factor");
+            boolean up = f.getDouble("points") >= 0;
+            out.add(
+                    Row.entry(
+                                    Icon.of(up ? "happy" : "unhappy"),
+                                    Component.literal(c.getString("name") + "  ").append(Ui.text(c, "job")),
+                                    Component.literal(Ui.points(f.getDouble("points"))),
+                                    Icon.color(up ? "happy" : "unhappy"),
+                                    factorReason(f),
+                                    factorTip(f))
+                            .onClick(() -> go("citizen", c.getString("key"))));
+        }
+    }
+
+    private static Component factorReason(CompoundTag f) {
+        var text = Ui.reason(f.getString("id"), f.getDouble("points") >= 0);
+        int days = f.getInt("days");
+        return days > 0 ? text.append(Ui.t(f.getBoolean("expires") ? "happiness.left" : "happiness.days", days)) : text;
+    }
+
+    private static List<Component> factorTip(CompoundTag f) {
+        String value = String.format("%.2f", f.getDouble("value"));
+        return List.of(
+                factorReason(f),
+                f.getDouble("weight") > 0
+                        ? Ui.t("happiness.factor", value, String.format("%.1f", f.getDouble("weight")))
+                        : Ui.t("happiness.multiplier", value));
     }
 
     private Row citizenRow(CompoundTag c) {
@@ -333,7 +435,7 @@ final class DashboardScreen extends Screen {
                         Component.empty()
                                 .append(Ui.t("citizen.food", (int) c.getDouble("food")))
                                 .append("  ")
-                                .append(Ui.t("citizen.happiness", String.format("%.1f", c.getDouble("happiness")))),
+                                .append(Ui.t("citizen.happiness", Ui.score(c.getDouble("happiness")))),
                         c.getBoolean("hungry") ? Icon.color("hungry") : Row.WHITE));
         if (c.contains("disease")) {
             out.add(line(Ui.t("citizen.disease", Ui.text(c, "disease")), Icon.color("sick")));
@@ -349,6 +451,22 @@ final class DashboardScreen extends Screen {
         if (!troubles.isEmpty()) {
             out.add(Row.title(Ui.t("citizen.troubles")));
             troubles.forEach(x -> out.add(line(Ui.text(x, "text"), Icon.color("alert"))));
+        }
+        out.add(Row.title(Ui.t("happiness.title")));
+        List<CompoundTag> factors = list(c, "factors");
+        if (factors.isEmpty()) {
+            out.add(line(Ui.t("happiness.even"), Row.GRAY));
+        }
+        for (CompoundTag f : factors) {
+            boolean up = f.getDouble("points") >= 0;
+            out.add(
+                    Row.entry(
+                            Icon.of(up ? "happy" : "unhappy"),
+                            Ui.factor(f.getString("id")),
+                            Component.literal(Ui.points(f.getDouble("points"))),
+                            Icon.color(up ? "happy" : "unhappy"),
+                            factorReason(f),
+                            factorTip(f)));
         }
         out.add(Row.title(Ui.t("citizen.eaten")));
         items(out, c, "eaten");
