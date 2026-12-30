@@ -39,6 +39,51 @@ abstract class Row {
         return true;
     }
 
+    /** 乗せたときに、品物の説明（素材など）も出す。 */
+    Row withStacks(List<ItemStack> stacks) {
+        Row inner = this;
+        return new Row() {
+            @Override
+            int height() {
+                return inner.height();
+            }
+
+            @Override
+            boolean press(Font f, double x, int w) {
+                return inner.press(f, x, w);
+            }
+
+            @Override
+            void render(GuiGraphics g, Font f, int x, int y, int w, int mx, int my, boolean over, Hover hover) {
+                inner.render(g, f, x, y, w, mx, my, over, hover);
+                if (over) {
+                    hover.stack = Icon.cycle(stacks);
+                }
+            }
+        };
+    }
+
+    /** 材料の依頼を、段の深さだけ右へずらす。 */
+    Row indent(int by) {
+        Row inner = this;
+        return new Row() {
+            @Override
+            int height() {
+                return inner.height();
+            }
+
+            @Override
+            boolean press(Font f, double x, int w) {
+                return x >= by && inner.press(f, x - by, w - by);
+            }
+
+            @Override
+            void render(GuiGraphics g, Font f, int x, int y, int w, int mx, int my, boolean over, Hover hover) {
+                inner.render(g, f, x + by, y, w - by, mx, my, over && mx >= x + by, hover);
+            }
+        };
+    }
+
     /** 右端に押しボタンを付ける。ボタンの外は、もとの行のまま。 */
     Row withButton(Component label, int color, List<Component> tip, Runnable action) {
         Row inner = this;

@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -23,6 +24,8 @@ final class DashboardScreen extends Screen {
     private static final List<String> TABS = List.of("overview", "map", "citizens", "buildings", "requests", "log");
     private static final List<String> LOG_KINDS =
             List.of("all", "alert", "meal", "status", "request", "work", "life");
+    /** 標準のクリップボードに出るのは open、その「重要なリクエストのみ表示」が important。 */
+    private static final List<String> REQUEST_FILTERS = List.of("all", "open", "important");
     private static final int REFRESH_TICKS = 40;
     private static final int MAP_REFRESH_TICKS = 100;
 
@@ -38,6 +41,8 @@ final class DashboardScreen extends Screen {
     /** 画面を移った直後で、まだ中身が届いていない。 */
     private boolean waiting;
     private String logKind = "all";
+    /** 開き直しても残す。 */
+    private static String requestFilter = "all";
     /** 1 回押されて、もう一度押されるのを待っている取り消し。 */
     private String confirming = "";
     private List<Row> rows = List.of();
@@ -87,6 +92,18 @@ final class DashboardScreen extends Screen {
             addRenderableWidget(
                     Button.builder(Ui.t("log.filter", Ui.t("log.kind." + logKind)), x -> nextLogKind())
                             .bounds(right - (back.isEmpty() ? 100 : 144), 9, 100, 16)
+                            .build());
+        }
+        if (view.equals("requests")) {
+            addRenderableWidget(
+                    Button.builder(
+                                    Ui.t("log.filter", Ui.t("request.filter." + requestFilter)),
+                                    x -> {
+                                        int next = REQUEST_FILTERS.indexOf(requestFilter) + 1;
+                                        requestFilter = REQUEST_FILTERS.get(next % REQUEST_FILTERS.size());
+                                        rebuildWidgets();
+                                    })
+                            .bounds(right - (back.isEmpty() ? 130 : 174), 9, 130, 16)
                             .build());
         }
         map.bounds(left, top, right - left, bottom - top);
@@ -184,6 +201,7 @@ final class DashboardScreen extends Screen {
                 case "buildings" -> list("buildings").forEach(b -> out.add(buildingRow(b)));
                 case "building" -> building(out, data.getCompound("building"));
                 case "requests" -> requests(out, data, true);
+                case "request" -> request(out, data.getCompound("request"));
                 case "log" -> log(out, true);
                 default -> {}
             }
@@ -526,30 +544,125 @@ final class DashboardScreen extends Screen {
     }
 
     private void requests(List<Row> out, CompoundTag from, boolean withPlace) {
-        List<CompoundTag> requests = list(from, "requestList");
-        if (requests.isEmpty()) {
+        boolean any = false;
+        for (CompoundTag r : list(from, "requestList")) {
+            // 絞り込みは、町全体の一覧だけ。
+            boolean shown =
+                    !withPlace
+                            || switch (requestFilter) {
+                                case "open" -> !r.getString("state").equals("working");
+                                case "important" ->
+                                        !r.getString("state").equals("working") && !r.getBoolean("minor");
+                                default -> true;
+                            };
+            if (shown) {
+                any = true;
+                Row row = requestRow(r, withPlace).onClick(() -> go("request", r.getString("token")));
+                out.add(requestExtras(r, row));
+            }
+        }
+        if (!any) {
             out.add(line(Ui.t("request.none"), Row.GRAY));
         }
-        for (CompoundTag r : requests) {
-            String state = r.getString("state");
-            ItemStack stack = Ui.stack(r);
-            var sub = Component.empty();
-            if (withPlace) {
-                sub.append(Ui.text(r, "where")).append("  ");
+    }
+
+    private static List<ItemStack> stacksOf(CompoundTag r) {
+        List<ItemStack> out = new ArrayList<>();
+        for (Row.Stock s : Ui.stocks(r.getList("stacks", Tag.TAG_COMPOUND))) {
+            out.add(s.stack());
+        }
+        return out;
+    }
+
+    private static Component stateText(CompoundTag r) {
+        String state = r.getString("state");
+        if (!r.contains("queue") || state.equals("player") || state.equals("retrying")) {
+            return Ui.t("request." + state);
+        }
+        // 作る、運ぶといった作業は、順番を出す。
+        int queue = r.getInt("queue");
+        return queue > 0
+                ? Ui.t("request.queued", queue)
+                : Ui.t(
+                        queue == 0
+                                ? "request.active"
+                                : r.getBoolean("finished") ? "request.finished" : "request.missing");
+    }
+
+    private Row requestRow(CompoundTag r, boolean withPlace) {
+        String state = r.getString("state");
+        List<ItemStack> stacks = stacksOf(r);
+        var sub = Component.empty();
+        if (withPlace) {
+            sub.append(Ui.text(r, "where"));
+        }
+        if (!r.getString("who").isEmpty()) {
+            sub.append(withPlace ? ": " : "").append(r.getString("who"));
+        }
+        if (r.getInt("partCount") > 0) {
+            sub.append("  ").append(Ui.t("request.parts", r.getInt("partCount")));
+        }
+        List<Component> tip = new ArrayList<>();
+        if (stacks.isEmpty()) {
+            tip.add(Ui.text(r, "what"));
+        }
+        if (r.getInt("stackTotal") > 1) {
+            tip.add(Ui.t("request.any", r.getInt("stackTotal")).withStyle(ChatFormatting.GRAY));
+        }
+        tip.add((r.contains("queue") ? stateText(r).copy() : Ui.t("request." + state + ".tip")).withStyle(ChatFormatting.YELLOW));
+        return Row.entry(
+                (g, x, y, size) ->
+                        Icon.item(stacks.isEmpty() ? new ItemStack(Items.CHEST) : Icon.cycle(stacks)).draw(g, x, y, size),
+                Ui.text(r, "what"),
+                stateText(r),
+                Icon.color(state),
+                sub,
+                tip);
+    }
+
+    private Row requestExtras(CompoundTag r, Row row) {
+        List<ItemStack> stacks = stacksOf(r);
+        Row full = stacks.isEmpty() ? row : row.withStacks(stacks);
+        return data.getBoolean("manage") && r.getBoolean("cancel") ? cancelButton(full, r.getString("token")) : full;
+    }
+
+    private void request(List<Row> out, CompoundTag r) {
+        String state = r.getString("state");
+        out.add(requestExtras(r, requestRow(r, true)));
+        out.add(line(Ui.t("request." + state + ".tip"), Icon.color(state)));
+        if (!Ui.text(r, "long").getString().equals(Ui.text(r, "what").getString()) && !r.contains("queue")) {
+            out.add(line(Ui.text(r, "long"), Row.WHITE));
+        }
+        var from = Component.empty().append(Ui.text(r, "where"));
+        if (!r.getString("who").isEmpty()) {
+            from.append(": " + r.getString("who"));
+        }
+        Row asker = line(Ui.t("request.from", from), r.contains("key") ? 0xFF8FC8FF : Row.WHITE);
+        out.add(r.contains("key") ? asker.onClick(() -> go("building", r.getString("key"))) : asker);
+        position(out, r);
+        out.add(line(Ui.t("request.resolver", r.contains("resolver") ? Ui.text(r, "resolver") : Ui.t("request.nobody")), Row.WHITE));
+        if (r.getBoolean("minor")) {
+            out.add(line(Ui.t("request.minor"), Row.GRAY));
+        }
+
+        if (r.getInt("stackTotal") > 1) {
+            out.add(Row.title(Ui.t("request.any", r.getInt("stackTotal"))));
+            items(out, r, "stacks");
+        }
+        if (r.contains("parent")) {
+            CompoundTag parent = r.getCompound("parent");
+            out.add(Row.title(Ui.t("request.parent")));
+            out.add(requestRow(parent, true)
+                    .onClick(() -> go("request", parent.getString("token")))
+                    .withStacks(stacksOf(parent)));
+        }
+        List<CompoundTag> parts = list(r, "parts");
+        if (!parts.isEmpty()) {
+            out.add(Row.title(Ui.t("request.part_list")));
+            for (CompoundTag part : parts) {
+                Row row = requestRow(part, true).onClick(() -> go("request", part.getString("token")));
+                out.add(requestExtras(part, row).indent(Math.min(6, part.getInt("depth")) * 10));
             }
-            sub.append(r.getString("who"));
-            Row row =
-                    Row.entry(
-                            Icon.item(stack.isEmpty() ? new ItemStack(Items.CHEST) : stack),
-                            Ui.text(r, "what"),
-                            Ui.t("request." + state),
-                            Icon.color(state),
-                            sub,
-                            List.of(Ui.text(r, "what"), Ui.t("request." + state + ".tip")));
-            if (withPlace) {
-                row.onClick(() -> go("building", r.getString("key")));
-            }
-            out.add(data.getBoolean("manage") && r.contains("token") ? cancelButton(row, r.getString("token")) : row);
         }
     }
 
@@ -618,7 +731,7 @@ final class DashboardScreen extends Screen {
         Component head =
                 Component.literal(data.getString("name") + "  ")
                         .append(Ui.t("day", data.getInt("day"), Ui.gameTime(data.getInt("clock"))));
-        Row.clipped(g, font, head, left, 12, right - left - 150, 0xFFFFD37A);
+        Row.clipped(g, font, head, left, 12, right - left - 178, 0xFFFFD37A);
         String state = data.getString("state");
         int stopped = data.getInt("unloaded") + data.getInt("frozen");
         Component banner =
@@ -638,7 +751,12 @@ final class DashboardScreen extends Screen {
             renderRows(g, mx, my);
         }
 
-        if (!hover.stack.isEmpty()) {
+        if (!hover.stack.isEmpty() && !hover.lines.isEmpty()) {
+            List<net.minecraft.util.FormattedCharSequence> lines = new ArrayList<>();
+            getTooltipFromItem(minecraft, hover.stack).forEach(l -> lines.addAll(font.split(l, 240)));
+            hover.lines.forEach(l -> lines.addAll(font.split(l, 240)));
+            g.renderTooltip(font, lines, mx, my);
+        } else if (!hover.stack.isEmpty()) {
             List<Component> lines = new ArrayList<>(getTooltipFromItem(minecraft, hover.stack));
             lines.add(1, Ui.t("count", hover.stack.getCount()));
             g.renderTooltip(font, lines, Optional.empty(), mx, my);
