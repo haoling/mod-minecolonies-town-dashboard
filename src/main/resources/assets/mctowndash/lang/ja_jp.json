@@ -184,5 +184,10 @@
   "mctowndash.happiness.down.death": "最近、町の住民が亡くなった",
   "mctowndash.happiness.up.raidwithoutdeath": "最近、死者を出さずに襲撃をしのいだ",
   "mctowndash.happiness.down.quest": "クエストの結果",
-  "mctowndash.happiness.up.quest": "クエストの結果"
+  "mctowndash.happiness.up.quest": "クエストの結果",
+  "mctowndash.request.cancel": "取り消す",
+  "mctowndash.request.cancel.sure": "本当に取り消す",
+  "mctowndash.request.cancel.tip": "依頼を取り消します。まだ必要な品物は、住民や施設がもう一度依頼することがあります",
+  "mctowndash.log.request.cancelled": "%s が、%s の %s の要求を取り消した",
+  "mctowndash.msg.cancel_error": "依頼を取り消せませんでした（サーバーのログにエラーがあります）"
 }

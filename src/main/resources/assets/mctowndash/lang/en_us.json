@@ -184,5 +184,10 @@
   "mctowndash.happiness.down.death": "A citizen died recently",
   "mctowndash.happiness.up.raidwithoutdeath": "The town recently survived a raid without deaths",
   "mctowndash.happiness.down.quest": "Result of a quest",
-  "mctowndash.happiness.up.quest": "Result of a quest"
+  "mctowndash.happiness.up.quest": "Result of a quest",
+  "mctowndash.request.cancel": "Cancel",
+  "mctowndash.request.cancel.sure": "Really cancel",
+  "mctowndash.request.cancel.tip": "Cancels the request. Citizens or buildings may ask again for items they still need",
+  "mctowndash.log.request.cancelled": "%s cancelled the request of %s for %s",
+  "mctowndash.msg.cancel_error": "Could not cancel the request (see the server log)"
 }
