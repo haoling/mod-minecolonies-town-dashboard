@@ -1,6 +1,9 @@
 package com.github.haoling.mctowndash.client;
 
+import java.util.List;
+import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
@@ -19,6 +22,20 @@ interface Icon {
             g.renderItem(stack, 0, 0);
             g.pose().popPose();
         };
+    }
+
+    /** 候補がいくつもあるときは、順に見せる。Shift を押している間は止める。 */
+    static ItemStack cycle(List<ItemStack> stacks) {
+        if (!Screen.hasShiftDown()) {
+            Cycle.step = Util.getMillis() / 1500;
+        }
+        return stacks.isEmpty() ? ItemStack.EMPTY : stacks.get((int) (Cycle.step % stacks.size()));
+    }
+
+    final class Cycle {
+        private static long step;
+
+        private Cycle() {}
     }
 
     static Icon item(ItemLike item) {
@@ -69,7 +86,7 @@ interface Icon {
         return switch (name) {
             case "ok", "work", "meal", "happy" -> 0xFF7FE07F;
             case "stuck", "hungry", "sick", "alert", "flee", "player", "unhappy" -> 0xFFFF7B6B;
-            case "waiting", "no_worker", "queued", "building", "retrying", "request" -> 0xFFFFD04A;
+            case "waiting", "no_worker", "queued", "building", "retrying", "blocked", "request" -> 0xFFFFD04A;
             case "unloaded", "frozen", "absent" -> 0xFFC79BFF;
             default -> 0xFFC8D4DC;
         };

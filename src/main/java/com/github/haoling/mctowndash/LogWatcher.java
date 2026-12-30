@@ -216,16 +216,18 @@ public final class LogWatcher {
     }
 
     /** 端末から取り消した依頼を、「片付いた」とは別に残す。 */
-    static void onCancelled(IColony colony, IBuilding building, IToken<?> token, Component what, Player player) {
+    static void onCancelled(
+            IColony colony, IBuilding building, Component where, IToken<?> token, Component what, Player player) {
         State state = STATES.get(TownLog.key(colony));
-        if (state != null && state.requests != null && state.requests.containsKey(building.getID())) {
+        if (state != null && state.requests != null && building != null
+                && state.requests.containsKey(building.getID())) {
             state.requests.get(building.getID()).remove(token);
         }
         write(
                 colony,
                 null,
                 Kind.REQUEST,
-                text("request.cancelled", player.getName(), Town.nameOf(building), what));
+                text("request.cancelled", player.getName(), where, what));
     }
 
     /** 食べる直前に呼ばれる（まだ食べ物が減っていない）。 */

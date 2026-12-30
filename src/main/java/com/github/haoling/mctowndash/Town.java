@@ -176,7 +176,7 @@ final class Town {
         return out;
     }
 
-    private static IRequest<?> find(IColony colony, IToken<?> token) {
+    static IRequest<?> find(IColony colony, IToken<?> token) {
         try {
             return colony.getRequestManager().getRequestForToken(token);
         } catch (IllegalArgumentException e) {

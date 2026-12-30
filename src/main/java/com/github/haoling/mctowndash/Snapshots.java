@@ -11,7 +11,11 @@ import com.minecolonies.api.colony.buildings.modules.IAssignsJob;
 import com.minecolonies.api.colony.interactionhandling.IInteractionResponseHandler;
 import com.minecolonies.api.colony.permissions.Action;
 import com.minecolonies.api.colony.requestsystem.request.IRequest;
+import com.minecolonies.api.colony.requestsystem.request.RequestState;
 import com.minecolonies.api.colony.requestsystem.requestable.IDeliverable;
+import com.minecolonies.api.colony.requestsystem.requestable.IStackBasedTask;
+import com.minecolonies.api.colony.requestsystem.requestable.deliveryman.Delivery;
+import com.minecolonies.api.colony.requestsystem.requestable.deliveryman.Pickup;
 import com.minecolonies.api.colony.requestsystem.token.IToken;
 import com.minecolonies.api.colony.workorders.IServerWorkOrder;
 import com.minecolonies.core.tileentities.TileEntityRack;
@@ -29,6 +33,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Tuple;
@@ -39,6 +44,9 @@ import net.neoforged.neoforge.items.IItemHandler;
 /** 画面 1 枚分のデータを作る。 */
 final class Snapshots {
     private static final int LOG_LINES = 300;
+    /** 「燃料」のように候補の多い依頼で、送る品物の上限。 */
+    private static final int LIST_STACKS = 20;
+    private static final int DETAIL_STACKS = 400;
 
     private final IColony colony;
     private final CompoundTag out = new CompoundTag();
@@ -79,7 +87,8 @@ final class Snapshots {
             case "citizen" -> s.citizen(key);
             case "buildings" -> s.buildings();
             case "building" -> s.building(key);
-            case "requests" -> s.requests();
+            case "requests" -> s.requests(player.blockPosition());
+            case "request" -> s.request(key);
             case "log" -> s.log("log", null);
             default -> {}
         }
@@ -95,7 +104,14 @@ final class Snapshots {
     /** 個数は 99 を超えると保存できないので、分けて送る。 */
     private void item(CompoundTag tag, ItemStack stack, int count) {
         if (!stack.isEmpty()) {
-            tag.put("item", stack.copyWithCount(1).save(colony.getWorld().registryAccess()));
+            // MineColonies が前のワールドの品物を覚えていて、保存できないことがある（不吉な旗など）。そのときは飾りを捨てる。
+            var ops = colony.getWorld().registryAccess().createSerializationContext(NbtOps.INSTANCE);
+            tag.put(
+                    "item",
+                    ItemStack.CODEC
+                            .encodeStart(ops, stack.copyWithCount(1))
+                            .result()
+                            .orElseGet(() -> new ItemStack(stack.getItem()).save(colony.getWorld().registryAccess())));
             tag.putInt("n", count);
         }
     }
@@ -525,36 +541,103 @@ final class Snapshots {
 
     // ---- 依頼とログ ----
 
-    private void requests() {
+    private void requests(BlockPos from) {
+        Requests requests = new Requests(colony);
         ListTag list = new ListTag();
-        allBuildings().forEach(b -> addRequests(b, list));
+        requests.all(from).forEach(r -> list.add(requestTag(requests, r, LIST_STACKS)));
         out.put("requestList", list);
     }
 
     private void addRequests(IBuilding b, ListTag into) {
-        // プレイヤーが渡すしかない依頼と、まだ町の中で手配を試している依頼を分ける。
-        Set<IToken<?>> retrying =
-                new HashSet<>(colony.getRequestManager().getRetryingRequestResolver().getAllAssignedRequests());
-        Town.requestsOf(b)
-                .forEach(
-                        (token, request) -> {
-                            CompoundTag t = new CompoundTag();
-                            text(t, "what", request.getShortDisplayString());
-                            text(t, "where", Town.nameOf(b));
-                            t.putString("key", key(b));
-                            if (Requests.canCancel(request)) {
-                                t.putString("token", Requests.id(token));
-                            }
-                            t.putString(
-                                    "state",
-                                    waitsForPlayer(token) ? "player" : retrying.contains(token) ? "retrying" : "working");
-                            b.getCitizenForRequest(token).ifPresent(c -> t.putString("who", c.getName()));
-                            List<ItemStack> show = request.getDisplayStacks();
-                            if (!show.isEmpty()) {
-                                item(t, show.get(0), countOf(request));
-                            }
-                            into.add(t);
-                        });
+        Requests requests = new Requests(colony);
+        Town.requestsOf(b).values().forEach(r -> into.add(requestTag(requests, r, LIST_STACKS)));
+    }
+
+    /** 1 件の詳細。材料の依頼も、下の段まで並べる。 */
+    private void request(String key) {
+        IRequest<?> r = Requests.byId(colony, key);
+        if (r == null) {
+            out.putBoolean("missing", true);
+            return;
+        }
+        Requests requests = new Requests(colony);
+        CompoundTag t = requestTag(requests, r, DETAIL_STACKS);
+        text(t, "long", r.getLongDisplayString());
+        BlockPos p = Requests.positionOf(r);
+        t.putIntArray("pos", new int[] {p.getX(), p.getY(), p.getZ()});
+        Component resolver = requests.resolverOf(r);
+        if (resolver != null) {
+            text(t, "resolver", resolver);
+        }
+        IRequest<?> parent = r.hasParent() ? requests.get(r.getParent()) : null;
+        if (parent != null) {
+            t.put("parent", requestTag(requests, parent, LIST_STACKS));
+        }
+        ListTag parts = new ListTag();
+        addParts(requests, r, 0, parts);
+        t.put("parts", parts);
+        out.put("request", t);
+    }
+
+    private void addParts(Requests requests, IRequest<?> r, int depth, ListTag into) {
+        for (IToken<?> token : r.getChildren()) {
+            IRequest<?> child = requests.get(token);
+            if (child != null) {
+                CompoundTag t = requestTag(requests, child, LIST_STACKS);
+                t.putInt("depth", depth);
+                into.add(t);
+                addParts(requests, child, depth + 1, into);
+            }
+        }
+    }
+
+    private CompoundTag requestTag(Requests requests, IRequest<?> r, int maxStacks) {
+        CompoundTag t = new CompoundTag();
+        t.putString("token", Requests.id(r.getId()));
+        t.putBoolean("cancel", Requests.canCancel(r));
+        t.putString("state", low(requests.stateOf(r)));
+        t.putBoolean("minor", requests.isMinor(r));
+        text(t, "where", requests.whereOf(r));
+        t.putString("who", requests.whoOf(r));
+        IBuilding b = requests.buildingOf(r);
+        if (b != null) {
+            t.putString("key", key(b));
+        }
+        t.putInt("partCount", r.getChildren().size());
+
+        List<ItemStack> show = r.getDisplayStacks();
+        int count = countOf(r);
+        if (r instanceof IStackBasedTask task) {
+            // 作る、運ぶといった作業。MineColonies の文は訳の書式が崩れて個数が出ないので、作り直す。
+            show = List.of(task.getTaskStack());
+            count = task.getDisplayCount();
+            text(
+                    t,
+                    "what",
+                    Component.translatable(
+                            r.getRequest() instanceof Delivery
+                                    ? "mctowndash.request.deliver"
+                                    : "mctowndash.request.craft",
+                            count,
+                            task.getTaskStack().getHoverName()));
+        } else {
+            text(t, "what", r.getShortDisplayString());
+        }
+        if (r instanceof IStackBasedTask || r.getRequest() instanceof Pickup) {
+            t.putInt("queue", requests.queueOf(r));
+            t.putBoolean("finished", r.getState() == RequestState.FOLLOWUP_IN_PROGRESS);
+        }
+        ListTag stacks = new ListTag();
+        for (ItemStack stack : show) {
+            if (!stack.isEmpty() && stacks.size() < maxStacks) {
+                CompoundTag one = new CompoundTag();
+                item(one, stack, count);
+                stacks.add(one);
+            }
+        }
+        t.put("stacks", stacks);
+        t.putInt("stackTotal", show.size());
+        return t;
     }
 
     private boolean waitsForPlayer(IToken<?> token) {
